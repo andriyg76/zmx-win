@@ -44,6 +44,21 @@ table and `kill(pid, sig)` cannot use, and "the shell's process group" in `kill`
 `test/windows/setup-sshd.ps1` starts in the `windows` workflow; every case passes a sandbox `ZMX_DIR`, which is step 5.
 Step 1 checks typed input and output, not a full-screen program: the runners have no `vim` or `htop`.
 
+## Results
+
+On windows-2022, windows-2025 and windows-11-arm, with PowerShell and cmd as the session shell:
+
+- Steps 1-6 work with sshd's default `cmd.exe` DefaultShell: a detached create over `ssh -T` outlives the connection
+  with no `daemon started inside the client's job` in `zmx.log`, an attach under sshd's pseudo console types and reads
+  back, a resize from 80 to 100 columns reaches the session, a killed ssh client leaves the session and its screen,
+  and an attach to a missing session with a `/bin/sh -c` command ends and leaves none behind.
+- Step 7 fails as agterm sends it. Win32-OpenSSH appends the command to `bash.exe -c` unquoted, and Git Bash splits
+  that Windows command line into words itself, honoring single quotes, so `-c` gets only `/usr/bin/env`, which prints
+  its environment. agterm quotes every word of a remote command in single quotes, so no agterm command runs.
+  Passed as one double-quoted word, the same line works: MSYS leaves the `D:\...\zmx.exe` path and `ZMX_DIR` intact.
+- Requirement for the server task: the host's DefaultShell must hand the whole command to `sh -c` as one argument,
+  for example a small native wrapper that reads its raw command line, since sshd itself does not quote it.
+
 ## Done when
 
 - Each step above has a recorded result here (works, or the failure and its log lines).

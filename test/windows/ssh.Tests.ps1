@@ -180,6 +180,19 @@ Describe 'zmx behind sshd with Git Bash as DefaultShell' -Skip:(-not ($env:ZMX_T
             (@('/usr/bin/env', 'ZMX_SESSION=', 'ZMX_SESSION_PREFIX=', 'ZMX_NO_DETACH_KEY=1', "ZMX_DIR=$script:ZmxDir",
                 $script:ZmxExe, 'attach', $Name, '/bin/sh', '-c', $guard) | ForEach-Object { ConvertTo-ShArg $_ }) -join ' '
         }
+
+        function Get-SshAgtermList {
+            (@('/usr/bin/env', 'ZMX_SESSION=', "ZMX_DIR=$script:ZmxDir", $script:ZmxExe, 'list', '--short') |
+                ForEach-Object { ConvertTo-ShArg $_ }) -join ' '
+        }
+
+        # sshd appends the command to `bash.exe -c` unquoted, and Git Bash splits that Windows command line into words,
+        # honoring single quotes, so `-c` gets only the first word. One double-quoted word reaches bash whole: what a
+        # DefaultShell wrapper on the host would pass.
+        function ConvertTo-OneWord([string]$Line) {
+            if ($Line.Contains('"')) { throw "a line with a double quote needs escaping: $Line" }
+            '"' + $Line + '"'
+        }
     }
     AfterAll {
         if ($null -eq $script:SavedShell) { Remove-ItemProperty $script:OpenSshKey -Name DefaultShell -ErrorAction SilentlyContinue }
@@ -201,28 +214,36 @@ Describe 'zmx behind sshd with Git Bash as DefaultShell' -Skip:(-not ($env:ZMX_T
         $r.Code | Should -Be 0
     }
 
-    It 'reaches zmx from a POSIX line with the Windows zmx path and ZMX_DIR' {
+    It 'runs only the first word of agterm''s single-quoted line' {
+        (zmx attach --detached t-bash-split (Get-ZmxPaneShell)).Code | Should -Be 0
+        Wait-ZmxSession t-bash-split
+        $r = Invoke-Ssh (Get-SshAgtermList)
+        # `/usr/bin/env` alone, which prints the environment it was given, with none of the line's assignments
+        $r.Output | Should -Match '(?m)^PATH='
+        $r.Output | Should -Not -BeLike '*ZMX_DIR=*'
+        $r.Output | Should -Not -BeLike '*t-bash-split*'
+    }
+
+    It 'reaches zmx from that line passed as one word, Windows zmx path and ZMX_DIR included' {
         (zmx attach --detached t-bash-list (Get-ZmxPaneShell)).Code | Should -Be 0
         Wait-ZmxSession t-bash-list
-        $line = (@('/usr/bin/env', 'ZMX_SESSION=', "ZMX_DIR=$script:ZmxDir", $script:ZmxExe, 'list', '--short') |
-            ForEach-Object { ConvertTo-ShArg $_ }) -join ' '
-        $r = Invoke-Ssh $line
+        $r = Invoke-Ssh (ConvertTo-OneWord (Get-SshAgtermList))
         $r.Output | Should -BeLike '*t-bash-list*'
         $r.Code | Should -Be 0
     }
 
-    It 'runs agterm''s attach line, Windows zmx path and ZMX_DIR included' {
+    It 'attaches with agterm''s attach line passed as one word' {
         (zmx attach --detached t-bash-attach (Get-ZmxPaneShell)).Code | Should -Be 0
         Wait-ZmxSession t-bash-attach
-        $client = Start-SshAttach (Get-SshAgtermAttach 't-bash-attach')
+        $client = Start-SshAttach (ConvertTo-OneWord (Get-SshAgtermAttach 't-bash-attach'))
         $script:Clients += $client
         Wait-Client $client { (Get-ZmxField t-bash-attach clients) -eq '1' } 'the ssh client to attach'
         $client.Write(((Get-ZmxEchoSplit 'bash-' 'shell') -join ' ') + "`r")
         Wait-ZmxOutput t-bash-attach 'bash-shell' 20
     }
 
-    It 'shows agterm''s guard for a session that is gone and leaves none behind' {
-        $client = Start-SshAttach (Get-SshAgtermAttach 't-bash-gone')
+    It 'shows agterm''s guard, passed as one word, for a session that is gone and leaves none behind' {
+        $client = Start-SshAttach (ConvertTo-OneWord (Get-SshAgtermAttach 't-bash-gone'))
         $script:Clients += $client
         Wait-Client $client { $client.Process.HasExited } 'the attach to end'
         Remove-Vt $client.Output | Should -BeLike '*agterm: remote session is gone*'
