@@ -224,12 +224,11 @@ Describe 'zmx behind sshd with Git Bash as DefaultShell' -Skip:(-not ($env:ZMX_T
         $r.Output | Should -Not -BeLike '*t-bash-split*'
     }
 
-    It 'reaches zmx from that line passed as one word, Windows zmx path and ZMX_DIR included' {
-        (zmx attach --detached t-bash-list (Get-ZmxPaneShell)).Code | Should -Be 0
-        Wait-ZmxSession t-bash-list
+    It 'hands bash the double quotes of a one-word line without a pty' {
         $r = Invoke-Ssh (ConvertTo-OneWord (Get-SshAgtermList))
-        $r.Output | Should -BeLike '*t-bash-list*'
-        $r.Code | Should -Be 0
+        # without a pty the quotes reach bash, which reads the whole line as one command name
+        $r.Output | Should -BeLike "*'/usr/bin/env' 'ZMX_SESSION='*No such file or directory*"
+        $r.Code | Should -Not -Be 0
     }
 
     It 'attaches with agterm''s attach line passed as one word' {

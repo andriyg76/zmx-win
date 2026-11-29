@@ -57,7 +57,9 @@ On windows-2022, windows-2025 and windows-11-arm, with PowerShell and cmd as the
 - Step 7 fails as agterm sends it. Win32-OpenSSH appends the command to `bash.exe -c` unquoted, and Git Bash splits
   that Windows command line into words itself, honoring single quotes, so `-c` gets only `/usr/bin/env`, which prints
   its environment. agterm quotes every word of a remote command in single quotes, so no agterm command runs.
-  Passed as one double-quoted word, the same line works: MSYS leaves the `D:\...\zmx.exe` path and `ZMX_DIR` intact.
+  Passed as one double-quoted word, the same line works under `ssh -tt`: the attach and its guard run, and MSYS leaves
+  the `D:\...\zmx.exe` path and `ZMX_DIR` intact. Under `ssh -T` it does not: the double quotes reach bash, which
+  runs the whole line as one command name. No quoting of agterm's line works both with and without a pty.
 - agterm-win takes #198's option (b): a `remotes.conf` destination tagged `os=windows` gets `cmd.exe` lines
   (agterm-win `361cb38` on `claude/funny-bohr-q81nxb`), so the default DefaultShell suffices.
 - A host kept on Git Bash as DefaultShell would instead need a wrapper that hands the whole command to `sh -c` as one
