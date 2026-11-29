@@ -3,6 +3,8 @@
 A planned native agterm-server for Windows (agterm-win roadmap, "Planned") would serve a Windows machine's sessions
 to agterm on a Mac and to agterm-linux over ssh, as a Linux host does today.
 This task checks the zmx-win side of that path before any server work starts.
+It answers the prerequisites and the transport decision of agterm-win
+[#198](https://github.com/andriyg76/agterm-win/issues/198).
 
 ## Already checked (static reading)
 
@@ -56,6 +58,8 @@ On windows-2022, windows-2025 and windows-11-arm, with PowerShell and cmd as the
   that Windows command line into words itself, honoring single quotes, so `-c` gets only `/usr/bin/env`, which prints
   its environment. agterm quotes every word of a remote command in single quotes, so no agterm command runs.
   Passed as one double-quoted word, the same line works: MSYS leaves the `D:\...\zmx.exe` path and `ZMX_DIR` intact.
+- agterm-win takes #198's option (b): a `remotes.conf` destination tagged `os=windows` gets `cmd.exe` lines
+  (agterm-win `361cb38` on `claude/funny-bohr-q81nxb`), so the default DefaultShell suffices.
 - Requirement for the server task: the host's DefaultShell must hand the whole command to `sh -c` as one argument,
   for example a small native wrapper that reads its raw command line, since sshd itself does not quote it.
 
