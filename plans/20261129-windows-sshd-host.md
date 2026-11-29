@@ -60,8 +60,8 @@ On windows-2022, windows-2025 and windows-11-arm, with PowerShell and cmd as the
   Passed as one double-quoted word, the same line works: MSYS leaves the `D:\...\zmx.exe` path and `ZMX_DIR` intact.
 - agterm-win takes #198's option (b): a `remotes.conf` destination tagged `os=windows` gets `cmd.exe` lines
   (agterm-win `361cb38` on `claude/funny-bohr-q81nxb`), so the default DefaultShell suffices.
-- Requirement for the server task: the host's DefaultShell must hand the whole command to `sh -c` as one argument,
-  for example a small native wrapper that reads its raw command line, since sshd itself does not quote it.
+- A host kept on Git Bash as DefaultShell would instead need a wrapper that hands the whole command to `sh -c` as one
+  argument, since sshd itself does not quote it; with the `os=windows` client no host needs one.
 
 ## Done when
 
