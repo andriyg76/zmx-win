@@ -57,6 +57,17 @@ BeforeAll {
         [ZmxConPty]::new($line, $environment, $script:RepoDir, $Rows, $Cols)
     }
 
+    # a client's screen as text: escape sequences out, since a JUnit report cannot carry them in a failure message
+    function Remove-Vt([string]$Text) {
+        $plain = $Text -replace '\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b.', ''
+        ($plain -replace '[\x00-\x08\x0b-\x1f\x7f]', '' -split "`n" | Where-Object { $_.Trim() }) -join "`n"
+    }
+
+    # Wait-Until, with what the client showed in the failure
+    function Wait-Client($Client, [scriptblock]$Condition, [string]$Message, [int]$TimeoutSeconds = 30) {
+        try { Wait-Until $Condition $Message $TimeoutSeconds } catch { throw "$($_.Exception.Message); the client showed: $(Remove-Vt $Client.Output)" }
+    }
+
     function Get-ZmxLogLength { if (Test-Path $script:ZmxLog) { (Get-Item $script:ZmxLog).Length } else { 0 } }
 
     function Get-ZmxLogSince([long]$Offset) {
@@ -184,12 +195,28 @@ Describe 'zmx behind sshd with Git Bash as DefaultShell' -Skip:(-not ($env:ZMX_T
         Remove-ZmxSandbox
     }
 
+    It 'runs a command through Git Bash' {
+        $r = Invoke-Ssh 'echo "shell=$0 bash=$BASH_VERSION"'
+        $r.Output | Should -Match 'bash=\d'
+        $r.Code | Should -Be 0
+    }
+
+    It 'reaches zmx from a POSIX line with the Windows zmx path and ZMX_DIR' {
+        (zmx attach --detached t-bash-list (Get-ZmxPaneShell)).Code | Should -Be 0
+        Wait-ZmxSession t-bash-list
+        $line = (@('/usr/bin/env', 'ZMX_SESSION=', "ZMX_DIR=$script:ZmxDir", $script:ZmxExe, 'list', '--short') |
+            ForEach-Object { ConvertTo-ShArg $_ }) -join ' '
+        $r = Invoke-Ssh $line
+        $r.Output | Should -BeLike '*t-bash-list*'
+        $r.Code | Should -Be 0
+    }
+
     It 'runs agterm''s attach line, Windows zmx path and ZMX_DIR included' {
         (zmx attach --detached t-bash-attach (Get-ZmxPaneShell)).Code | Should -Be 0
         Wait-ZmxSession t-bash-attach
         $client = Start-SshAttach (Get-SshAgtermAttach 't-bash-attach')
         $script:Clients += $client
-        Wait-Until { (Get-ZmxField t-bash-attach clients) -eq '1' } 'the ssh client to attach' 30
+        Wait-Client $client { (Get-ZmxField t-bash-attach clients) -eq '1' } 'the ssh client to attach'
         $client.Write(((Get-ZmxEchoSplit 'bash-' 'shell') -join ' ') + "`r")
         Wait-ZmxOutput t-bash-attach 'bash-shell' 20
     }
@@ -197,8 +224,8 @@ Describe 'zmx behind sshd with Git Bash as DefaultShell' -Skip:(-not ($env:ZMX_T
     It 'shows agterm''s guard for a session that is gone and leaves none behind' {
         $client = Start-SshAttach (Get-SshAgtermAttach 't-bash-gone')
         $script:Clients += $client
-        Wait-Until { $client.Process.HasExited } 'the attach to end' 30
-        $client.Output | Should -BeLike '*agterm: remote session is gone*'
+        Wait-Client $client { $client.Process.HasExited } 'the attach to end'
+        Remove-Vt $client.Output | Should -BeLike '*agterm: remote session is gone*'
         Wait-Until { (Get-ZmxSessionNames) -notcontains 't-bash-gone' } 'no session left behind'
     }
 }
