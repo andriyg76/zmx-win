@@ -35,6 +35,8 @@ public sealed class ZmxConPty : IDisposable
     static extern int CreatePseudoConsole(Coord size, SafeFileHandle input, SafeFileHandle output, uint flags, out IntPtr pc);
     [DllImport("kernel32.dll")]
     static extern void ClosePseudoConsole(IntPtr pc);
+    [DllImport("kernel32.dll")]
+    static extern int ResizePseudoConsole(IntPtr pc, Coord size);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr attributes, int size);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -140,6 +142,12 @@ public sealed class ZmxConPty : IDisposable
     {
         var bytes = Encoding.UTF8.GetBytes(s);
         lock (input) { input.Write(bytes, 0, bytes.Length); input.Flush(); }
+    }
+
+    public void Resize(short rows, short cols)
+    {
+        int hr = ResizePseudoConsole(console, new Coord { X = cols, Y = rows });
+        if (hr != 0) Marshal.ThrowExceptionForHR(hr);
     }
 
     public void Dispose()

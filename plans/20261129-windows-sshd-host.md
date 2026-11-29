@@ -38,6 +38,12 @@ table and `kill(pid, sig)` cannot use, and "the shell's process group" in `kill`
    which `cmd.exe` cannot run. Repeat 1 and 5 with `HKLM\SOFTWARE\OpenSSH\DefaultShell` set to Git's `bash.exe`
    and check that MSYS path conversion leaves a `C:\...\zmx.exe` path and `ZMX_DIR` intact.
 
+## Tests
+
+`test/windows/ssh.Tests.ps1` runs steps 1-4, 6 and 7 against the runner's own sshd, which
+`test/windows/setup-sshd.ps1` starts in the `windows` workflow; every case passes a sandbox `ZMX_DIR`, which is step 5.
+Step 1 checks typed input and output, not a full-screen program: the runners have no `vim` or `htop`.
+
 ## Done when
 
 - Each step above has a recorded result here (works, or the failure and its log lines).
