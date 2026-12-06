@@ -12,6 +12,9 @@ const lib_posix = @import("sys.zig").posix;
 /// How long a role may wait for a safe place in the output before one is forced.
 pub const DEADLINE_MS: i64 = 250;
 
+/// How long output must stay quiet before a role is written again on Windows.
+pub const REPEAT_QUIET_MS: i64 = 100;
+
 const NONCE_MAX = 64;
 
 const NoopHandler = struct {
@@ -66,6 +69,12 @@ pub const Relay = struct {
     /// newest role not written yet; an older one it replaces is never written
     pending: ?ipc.RoleChange = null,
     deadline_ms: i64 = 0,
+    /// ConPTY sends one title per frame, so a role written just ahead of output that sets a title (an attach's
+    /// snapshot replays the session's) never reaches the terminal. On Windows the last role is written once more
+    /// after output has been quiet for REPEAT_QUIET_MS; 0 for `repeat_due_ms` means not scheduled yet.
+    repeats: bool = @import("builtin").os.tag == .windows,
+    repeat: ?ipc.RoleChange = null,
+    repeat_due_ms: i64 = 0,
 
     pub fn init(nonce: []const u8) Relay {
         return .{ .stream = .init(.{ .handler = .{} }), .nonce = nonce };
@@ -90,6 +99,7 @@ pub const Relay = struct {
         }
         self.stream.nextSlice(rest);
         try out.appendSlice(gpa, rest);
+        if (output.len > 0) self.repeat_due_ms = 0;
     }
 
     pub fn roleChanged(
@@ -106,15 +116,18 @@ pub const Relay = struct {
 
     /// Milliseconds the caller may block before `expire` is due, -1 for no limit.
     pub fn pollTimeout(self: *const Relay, now_ms: i64) i32 {
-        if (self.pending == null) return -1;
-        return @intCast(std.math.clamp(self.deadline_ms - now_ms, 0, DEADLINE_MS));
+        if (self.pending) |_| return @intCast(std.math.clamp(self.deadline_ms - now_ms, 0, DEADLINE_MS));
+        if (self.repeat == null) return -1;
+        if (self.repeat_due_ms == 0) return @intCast(REPEAT_QUIET_MS);
+        return @intCast(std.math.clamp(self.repeat_due_ms - now_ms, 0, REPEAT_QUIET_MS));
     }
 
     /// A program that stopped inside an escape sequence would hold a role back
     /// forever. CAN returns every terminal parser to ground; it lands only in a
     /// terminal whose role is changing, which is either new or about to be covered.
     pub fn expire(self: *Relay, gpa: std.mem.Allocator, out: *std.ArrayList(u8), now_ms: i64) !void {
-        if (self.pending == null or now_ms < self.deadline_ms) return;
+        if (self.pending == null) return self.repeatWhenQuiet(gpa, out, now_ms);
+        if (now_ms < self.deadline_ms) return;
         try out.append(gpa, 0x18);
         // the terminal is at ground after CAN, so the tracker restarts there too
         self.stream.deinit();
@@ -122,9 +135,28 @@ pub const Relay = struct {
         try self.flush(gpa, out);
     }
 
+    fn repeatWhenQuiet(self: *Relay, gpa: std.mem.Allocator, out: *std.ArrayList(u8), now_ms: i64) !void {
+        const change = self.repeat orelse return;
+        if (self.repeat_due_ms == 0) {
+            self.repeat_due_ms = now_ms + REPEAT_QUIET_MS;
+            return;
+        }
+        if (now_ms < self.repeat_due_ms or !self.stream.ground()) return;
+        self.repeat = null;
+        try self.write(gpa, out, change);
+    }
+
     fn flush(self: *Relay, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
         const change = self.pending orelse return;
         self.pending = null;
+        if (self.repeats) {
+            self.repeat = change;
+            self.repeat_due_ms = 0;
+        }
+        try self.write(gpa, out, change);
+    }
+
+    fn write(self: *Relay, gpa: std.mem.Allocator, out: *std.ArrayList(u8), change: ipc.RoleChange) !void {
         var buf: [NONCE_MAX + 64]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "\x1b]2;zmx-role;{s}:{s}:{d}\x1b\\", .{
             self.nonce,
@@ -150,6 +182,39 @@ fn role(generation: u32, r: ipc.Role) ipc.RoleChange {
 
 const leader_osc = "\x1b]2;zmx-role;n1:leader:7\x1b\\";
 
+test "a repeating relay writes the role again once output has been quiet" {
+    var relay = Relay.init("n1");
+    defer relay.deinit();
+    relay.repeats = true;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+
+    try relay.roleChanged(testing.allocator, &out, role(7, .leader), 0);
+    try relay.forward(testing.allocator, &out, "\x1b]2;shell\x07snapshot");
+    try testing.expectEqual(@as(i32, REPEAT_QUIET_MS), relay.pollTimeout(0));
+    try relay.expire(testing.allocator, &out, 10);
+    try relay.forward(testing.allocator, &out, "more");
+    try relay.expire(testing.allocator, &out, 50);
+    try relay.expire(testing.allocator, &out, 50 + REPEAT_QUIET_MS - 1);
+    try testing.expectEqualStrings(leader_osc ++ "\x1b]2;shell\x07snapshotmore", out.items);
+    try relay.expire(testing.allocator, &out, 50 + REPEAT_QUIET_MS);
+    try testing.expectEqualStrings(leader_osc ++ "\x1b]2;shell\x07snapshotmore" ++ leader_osc, out.items);
+    try testing.expectEqual(@as(i32, -1), relay.pollTimeout(500));
+}
+
+test "a relay that does not repeat writes the role once" {
+    var relay = Relay.init("n1");
+    defer relay.deinit();
+    relay.repeats = false;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+
+    try relay.roleChanged(testing.allocator, &out, role(7, .leader), 0);
+    try relay.expire(testing.allocator, &out, 1000);
+    try relay.expire(testing.allocator, &out, 2000);
+    try testing.expectEqualStrings(leader_osc, out.items);
+}
+
 test "isNonce accepts plain tokens only" {
     try testing.expect(isNonce("a1B-2"));
     try testing.expect(!isNonce(""));
@@ -167,6 +232,7 @@ test "identity carries the reclaimed token after a newline" {
 test "role at ground is written at once" {
     var relay = Relay.init("n1");
     defer relay.deinit();
+    relay.repeats = false;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(testing.allocator);
 
@@ -209,6 +275,7 @@ test "role waits for every split point of an escape sequence and a UTF-8 charact
 test "a newer role replaces one still waiting" {
     var relay = Relay.init("n1");
     defer relay.deinit();
+    relay.repeats = false;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(testing.allocator);
 
@@ -224,6 +291,7 @@ test "a newer role replaces one still waiting" {
 test "an unfinished sequence is cancelled at the deadline" {
     var relay = Relay.init("n1");
     defer relay.deinit();
+    relay.repeats = false;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(testing.allocator);
 
