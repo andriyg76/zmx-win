@@ -39,10 +39,16 @@ jobs:
         shell: pwsh
         run: Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
 
+      # ssh.Tests.ps1 reaches zmx through this runner's own sshd, as a Windows agterm-server's sessions would be
+      - name: Start sshd
+        shell: pwsh
+        run: test/windows/setup-sshd.ps1
+
       - name: Integration tests
         shell: pwsh
         env:
           ZMX_TEST_ARTIFACTS: ${{ runner.temp }}/zmx-test-artifacts
+          ZMX_TEST_SSH_DEFAULT_SHELL: '1'
         run: test/windows/run.ps1 -Shell ${{ matrix.shell }} -ResultPath test-results.xml
 
       # zmx on Windows logs to %LOCALAPPDATA%\zmx\logs whatever ZMX_DIR is, so the daemons' logs are collected from there
