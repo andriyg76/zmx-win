@@ -39,8 +39,10 @@ jobs:
       matrix:
         include:
           - arch: x64
+            target: x86_64-windows-gnu
             runner: windows-2022
           - arch: arm64
+            target: aarch64-windows-gnu
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -54,8 +56,9 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      # quoted: pwsh splits an unquoted -Dversion=1.0.1.1 at its second dot into two arguments
-      - run: zig build -Doptimize=ReleaseSafe "-Dversion=${{ needs.version.outputs.version }}"
+      # quoted: pwsh splits an unquoted -Dversion=1.0.1.1 at its second dot into two arguments. The native default
+      # would take the runner's CPU features: 1.0.1.2, built on an AVX-512 host, died of an illegal instruction on Zen 3.
+      - run: zig build -Doptimize=ReleaseSafe "-Dtarget=${{ matrix.target }}" -Dcpu=baseline "-Dversion=${{ needs.version.outputs.version }}"
       - run: zig build test
       # the integration suite runs against the ReleaseSafe zmx.exe that is published, with each session shell
       - run: Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
