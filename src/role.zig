@@ -75,6 +75,8 @@ pub const Relay = struct {
     repeats: bool = @import("builtin").os.tag == .windows,
     repeat: ?ipc.RoleChange = null,
     repeat_due_ms: i64 = 0,
+    /// The output went quiet inside an escape sequence, so the repeat waits for more output instead of a timer.
+    repeat_stalled: bool = false,
 
     pub fn init(nonce: []const u8) Relay {
         return .{ .stream = .init(.{ .handler = .{} }), .nonce = nonce };
@@ -99,7 +101,10 @@ pub const Relay = struct {
         }
         self.stream.nextSlice(rest);
         try out.appendSlice(gpa, rest);
-        if (output.len > 0) self.repeat_due_ms = 0;
+        if (output.len > 0) {
+            self.repeat_due_ms = 0;
+            self.repeat_stalled = false;
+        }
     }
 
     pub fn roleChanged(
@@ -117,7 +122,7 @@ pub const Relay = struct {
     /// Milliseconds the caller may block before `expire` is due, -1 for no limit.
     pub fn pollTimeout(self: *const Relay, now_ms: i64) i32 {
         if (self.pending) |_| return @intCast(std.math.clamp(self.deadline_ms - now_ms, 0, DEADLINE_MS));
-        if (self.repeat == null) return -1;
+        if (self.repeat == null or self.repeat_stalled) return -1;
         if (self.repeat_due_ms == 0) return @intCast(REPEAT_QUIET_MS);
         return @intCast(std.math.clamp(self.repeat_due_ms - now_ms, 0, REPEAT_QUIET_MS));
     }
@@ -141,7 +146,12 @@ pub const Relay = struct {
             self.repeat_due_ms = now_ms + REPEAT_QUIET_MS;
             return;
         }
-        if (now_ms < self.repeat_due_ms or !self.stream.ground()) return;
+        if (now_ms < self.repeat_due_ms) return;
+        // CAN, as `expire` sends for a pending role, would break the sequence of a program the terminal already shows
+        if (!self.stream.ground()) {
+            self.repeat_stalled = true;
+            return;
+        }
         self.repeat = null;
         try self.write(gpa, out, change);
     }
@@ -152,6 +162,7 @@ pub const Relay = struct {
         if (self.repeats) {
             self.repeat = change;
             self.repeat_due_ms = 0;
+            self.repeat_stalled = false;
         }
         try self.write(gpa, out, change);
     }
@@ -200,6 +211,45 @@ test "a repeating relay writes the role again once output has been quiet" {
     try relay.expire(testing.allocator, &out, 50 + REPEAT_QUIET_MS);
     try testing.expectEqualStrings(leader_osc ++ "\x1b]2;shell\x07snapshotmore" ++ leader_osc, out.items);
     try testing.expectEqual(@as(i32, -1), relay.pollTimeout(500));
+}
+
+test "a newer role replaces the one a repeating relay was about to repeat" {
+    var relay = Relay.init("n1");
+    defer relay.deinit();
+    relay.repeats = true;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    const follower_osc = "\x1b]2;zmx-role;n1:follower:8\x1b\\";
+
+    try relay.roleChanged(testing.allocator, &out, role(7, .leader), 0);
+    try relay.expire(testing.allocator, &out, 10);
+    try relay.roleChanged(testing.allocator, &out, role(8, .follower), 20);
+    try relay.expire(testing.allocator, &out, 30);
+    try relay.expire(testing.allocator, &out, 30 + REPEAT_QUIET_MS);
+    try testing.expectEqualStrings(leader_osc ++ follower_osc ++ follower_osc, out.items);
+    try testing.expectEqual(@as(i32, -1), relay.pollTimeout(500));
+}
+
+test "a repeat waits without a timer while output is quiet inside an escape sequence" {
+    var relay = Relay.init("n1");
+    defer relay.deinit();
+    relay.repeats = true;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+
+    try relay.roleChanged(testing.allocator, &out, role(7, .leader), 0);
+    try relay.forward(testing.allocator, &out, "\x1b]0;unfinished");
+    try relay.expire(testing.allocator, &out, 10);
+    try relay.expire(testing.allocator, &out, 10 + REPEAT_QUIET_MS);
+    try testing.expectEqual(@as(i32, -1), relay.pollTimeout(10 + REPEAT_QUIET_MS));
+    try relay.expire(testing.allocator, &out, 5000);
+    try testing.expectEqualStrings(leader_osc ++ "\x1b]0;unfinished", out.items);
+
+    try relay.forward(testing.allocator, &out, "\x1b\\");
+    try testing.expectEqual(@as(i32, REPEAT_QUIET_MS), relay.pollTimeout(6000));
+    try relay.expire(testing.allocator, &out, 6000);
+    try relay.expire(testing.allocator, &out, 6000 + REPEAT_QUIET_MS);
+    try testing.expectEqualStrings(leader_osc ++ "\x1b]0;unfinished\x1b\\" ++ leader_osc, out.items);
 }
 
 test "a relay that does not repeat writes the role once" {
