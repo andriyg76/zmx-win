@@ -49,3 +49,37 @@ Describe 'attach from another process' {
         Wait-ZmxOutput t-pane 'second-client'
     }
 }
+
+# agterm-win reads a client's role from the title it reports. ConPTY passes on one title per frame, and a re-attach's
+# snapshot replays the session's title right after the report, so the client repeats its role once output is quiet.
+Describe 'role report through ConPTY' {
+    BeforeEach { New-ZmxSandbox; $script:Clients = @() }
+    AfterEach {
+        $i = 0
+        foreach ($c in $script:Clients) {
+            Save-ZmxArtifact "role-client-$((++$i)).txt" $c.Output
+            $c.Dispose()
+        }
+        Remove-ZmxSandbox
+    }
+
+    It 'reaches the terminal after a re-attach replays the session title' {
+        $first = Start-ZmxAttach t-role @(Get-ZmxPaneShell)
+        $script:Clients += $first
+        Wait-ZmxSession t-role 20
+        Wait-Until { (Get-ZmxField t-role clients) -eq '1' } 'the first client to attach'
+        $title = if ((Get-ZmxShellKind) -eq 'cmd') { 'title zmx-shell-title' } else { "`$Host.UI.RawUI.WindowTitle = 'zmx-shell-title'" }
+        $first.Write("$title`r")
+        $first.Write(((Get-ZmxEchoSplit 'title-' 'set') -join ' ') + "`r")
+        Wait-ZmxOutput t-role 'title-set' 20
+        Wait-Until { $first.Output.Contains('zmx-shell-title') } 'the session title on the first client'
+        $first.Dispose()
+        Wait-Until { (Get-ZmxField t-role clients) -eq '0' } 'the first client to be dropped'
+
+        $nonce = 'role' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $second = Start-ZmxAttach t-role @(Get-ZmxPaneShell) -Environment @{ ZMX_MANAGED = $nonce }
+        $script:Clients += $second
+        Wait-Until { $second.Output.Contains('zmx-shell-title') } 'the replayed session title on the second client' 20
+        Wait-Until { $second.Output -match "zmx-role;${nonce}:(leader|follower):\d+" } 'the role report on the second client' 10
+    }
+}
