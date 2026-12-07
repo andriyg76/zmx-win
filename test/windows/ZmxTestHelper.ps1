@@ -164,8 +164,8 @@ function Get-ZmxPaneShell { if ($env:ZMX_TEST_SHELL) { $env:ZMX_TEST_SHELL } els
 
 # `zmx attach <name> <command...>` in a process of its own under a pseudo console, as agterm-win starts a Live pane:
 # it creates the session with that command, or attaches to the one already there. Dispose it to end the client.
-# -Environment adds variables after the sandbox's, such as ZMX_MANAGED for a client that reports its role.
-function Start-ZmxAttach([string]$Name, [string[]]$Command = @(), [int16]$Rows = 24, [int16]$Cols = 80, [hashtable]$Environment = @{}) {
+# -Variables adds variables after the sandbox's, such as ZMX_MANAGED for a client that reports its role.
+function Start-ZmxAttach([string]$Name, [string[]]$Command = @(), [int16]$Rows = 24, [int16]$Cols = 80, [hashtable]$Variables = @{}) {
     $environment = @{}
     foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
         if ($e.Key -notlike 'ZMX_*' -and $e.Key -ne 'SHELL') { $environment[$e.Key] = $e.Value }
@@ -173,7 +173,7 @@ function Start-ZmxAttach([string]$Name, [string[]]$Command = @(), [int16]$Rows =
     $environment['ZMX_DIR'] = $script:ZmxDir
     $environment['ZMX_NO_DETACH_KEY'] = '1'
     if ($env:ZMX_TEST_SHELL) { $environment['SHELL'] = $env:ZMX_TEST_SHELL }
-    foreach ($e in $Environment.GetEnumerator()) { $environment[$e.Key] = $e.Value }
+    foreach ($e in $Variables.GetEnumerator()) { $environment[$e.Key] = $e.Value }
     $line = (@($script:ZmxExe, 'attach', $Name) + $Command | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
     [ZmxConPty]::new($line, $environment, $script:RepoDir, $Rows, $Cols)
 }

@@ -77,7 +77,7 @@ Describe 'role report through ConPTY' {
         Wait-Until { (Get-ZmxField t-role clients) -eq '0' } 'the first client to be dropped'
 
         $nonce = 'role' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-        $second = Start-ZmxAttach t-role @(Get-ZmxPaneShell) -Environment @{ ZMX_MANAGED = $nonce }
+        $second = Start-ZmxAttach t-role @(Get-ZmxPaneShell) -Variables @{ ZMX_MANAGED = $nonce }
         $script:Clients += $second
         Wait-Until { $second.Output.Contains('zmx-shell-title') } 'the replayed session title on the second client' 20
         Wait-Until { $second.Output -match "zmx-role;${nonce}:(leader|follower):\d+" } 'the role report on the second client' 10
