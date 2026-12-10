@@ -320,8 +320,10 @@ load test_helper
 # ============================================================================
 
 @test "write: a file larger than the PTY input buffer arrives whole" {
-  local src="$BATS_TEST_TMPDIR/src.bin" dst="$BATS_TEST_TMPDIR/dst.bin" i=0
-  head -c 400000 /dev/urandom > "$src"
+  local src="$BATS_TEST_TMPDIR/src.bin" dst="$BATS_TEST_TMPDIR/dst.bin" i=0 size=400000
+  # macOS's tty input queue is 1 KiB, and zmx types the file through it at about 4 KB/s: 80 KB fits the wait below
+  [[ $(uname -s) == Darwin ]] && size=80000
+  head -c "$size" /dev/urandom > "$src"
 
   run timeout 10 "$ZMX" run test-write-large echo write-ready-marker
   [ "$status" -eq 0 ]

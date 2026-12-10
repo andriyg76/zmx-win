@@ -108,8 +108,20 @@ with tempfile.TemporaryDirectory(prefix="zmx-signal-", dir="/tmp") as socket_dir
             else:
                 # Python reports signal termination as a negative signal number.
                 expected = -sig
-            assert proc.wait(timeout=5) == expected, (sig, proc.returncode)
-            assert termios.tcgetattr(slave) == original, sig
+            # keep reading while the client exits: it drops a reset the terminal has not taken within 100 ms, and
+            # macOS's pty holds output on the client's side until the master reads it
+            deadline = time.monotonic() + 5
+            while proc.poll() is None:
+                assert time.monotonic() < deadline, (sig, "client did not exit")
+                if select.select([master], [], [], 0.02)[0]:
+                    output.extend(os.read(master, 65536))
+            assert proc.returncode == expected, (sig, proc.returncode)
+            # macOS's tty sets PENDIN itself when input waits across a mode change; it is no setting a client restores
+            pendin = getattr(termios, "PENDIN", 0)
+            restored = termios.tcgetattr(slave)
+            restored[3] &= ~pendin
+            original[3] &= ~pendin
+            assert restored == original, sig
             while select.select([master], [], [], 0)[0]:
                 output.extend(os.read(master, 65536))
             assert restore in output, sig
