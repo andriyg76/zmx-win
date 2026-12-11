@@ -24,7 +24,7 @@ Describe 'attach from another process' {
         $pane = Get-CimInstance Win32_Process -Filter "ProcessId=$([int](Get-ZmxField t-pane pid))"
         $pane.Name | Should -Be ([IO.Path]::GetFileName($shell))
         $daemon = $pane.ParentProcessId
-        (Get-CimInstance Win32_Process -Filter "ProcessId=$daemon").Name | Should -Be 'zmx.exe'
+        (Get-CimInstance Win32_Process -Filter "ProcessId=$daemon").Name | Should -Be $script:DaemonName
 
         $first.Write(((Get-ZmxEchoSplit 'first-' 'client') -join ' ') + "`r")
         Wait-ZmxOutput t-pane 'first-client' 20
