@@ -3,10 +3,12 @@
 #
 # ZMX_TEST_EXE   the zmx.exe under test (default zig-out\bin\zmx.exe)
 # ZMX_TEST_SHELL the SHELL the sessions run (default: unset, so zmx picks PowerShell itself)
+# ZMX_TEST_DAEMON_NAME the image name of the session daemon (default: ZMX_TEST_EXE's file name)
 
 $script:RepoDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:ZmxExe = if ($env:ZMX_TEST_EXE) { $env:ZMX_TEST_EXE } else { Join-Path $script:RepoDir 'zig-out\bin\zmx.exe' }
 if (-not (Test-Path $script:ZmxExe)) { throw "zmx.exe not found at $script:ZmxExe; run 'zig build' first" }
+$script:DaemonName = if ($env:ZMX_TEST_DAEMON_NAME) { $env:ZMX_TEST_DAEMON_NAME } else { [IO.Path]::GetFileName($script:ZmxExe) }
 
 function Get-ZmxShellKind {
     if ($env:ZMX_TEST_SHELL -and [IO.Path]::GetFileNameWithoutExtension($env:ZMX_TEST_SHELL) -eq 'cmd') { 'cmd' } else { 'powershell' }
@@ -38,7 +40,7 @@ function Remove-ZmxSandbox {
     if (-not $script:ZmxDir) { return }
     $listed = Invoke-ZmxProcess -Arguments @('list')
     Save-ZmxArtifact 'list.txt' $listed.Output
-    Save-ZmxArtifact 'processes.txt' (Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'zmx.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe', 'OpenConsole.exe' } |
+    Save-ZmxArtifact 'processes.txt' (Get-CimInstance Win32_Process | Where-Object { $_.Name -in $script:DaemonName, 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe', 'OpenConsole.exe' } |
         Format-Table ProcessId, ParentProcessId, Name, CommandLine -AutoSize -Wrap | Out-String -Width 400)
     $names = Invoke-ZmxProcess -Arguments @('list', '--short')
     $sessions = @($names.Output -split "`n" | Where-Object { $_ })
