@@ -28,12 +28,13 @@ jobs:
         with:
           version: 0.17.1
 
+      # -Dcpu=baseline as windows-release.yml builds it, so the tests run the CPU features a release ships with (#16)
       - name: Unit tests
         if: matrix.shell == 'powershell.exe'
-        run: zig build test --summary failures
+        run: zig build test -Dcpu=baseline --summary failures
 
       - name: Build
-        run: zig build
+        run: zig build -Dcpu=baseline
 
       - name: Install Pester
         shell: pwsh
