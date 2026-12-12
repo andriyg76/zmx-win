@@ -28,13 +28,14 @@ jobs:
         with:
           version: 0.17.1
 
-      # -Dcpu=baseline as windows-release.yml builds it, so the tests run the CPU features a release ships with (#16)
+      # the target and -Dcpu=baseline as windows-release.yml builds them, so the tests run the CPU features a release
+      # ships with (#16); -Dcpu alone makes the target non-native, and zig then defaults the ABI to msvc
       - name: Unit tests
         if: matrix.shell == 'powershell.exe'
-        run: zig build test -Dcpu=baseline --summary failures
+        run: zig build test "-Dtarget=${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}-windows-gnu" -Dcpu=baseline --summary failures
 
       - name: Build
-        run: zig build -Dcpu=baseline
+        run: zig build "-Dtarget=${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}-windows-gnu" -Dcpu=baseline
 
       - name: Install Pester
         shell: pwsh
