@@ -182,7 +182,9 @@ fn pumpPipe(h: api.HANDLE, out: api.SOCKET) void {
 }
 
 /// Console input records to UTF-8. With ENABLE_VIRTUAL_TERMINAL_INPUT on, the console turns every key into
-/// the characters a terminal would send, so only key-down characters are forwarded.
+/// the characters a terminal would send, so only key-down characters are forwarded, plus the character on
+/// an Alt key-up: a character the keyboard layout has no key for (⌘, emoji) arrives as an Alt+Numpad
+/// sequence whose character rides on the VK_MENU key-up, as ReadConsoleW reads it.
 fn pumpConsole(h: api.HANDLE, out: api.SOCKET) void {
     var records: [128]api.INPUT_RECORD = undefined;
     var bytes: [128 * 4]u8 = undefined;
@@ -196,7 +198,7 @@ fn pumpConsole(h: api.HANDLE, out: api.SOCKET) void {
             switch (r.EventType) {
                 api.KEY_EVENT => {
                     const k = r.Event.KeyEvent;
-                    if (k.bKeyDown == 0 or k.uChar == 0) continue;
+                    if (!carriesChar(k)) continue;
                     const c = k.uChar;
                     if (std.unicode.utf16IsHighSurrogate(c)) {
                         high = c;
@@ -221,6 +223,27 @@ fn pumpConsole(h: api.HANDLE, out: api.SOCKET) void {
         if (resized) _ = raise(.WINCH);
     }
     _ = api.shutdown(out, api.SD_SEND);
+}
+
+const VK_MENU = 0x12;
+
+fn carriesChar(k: api.KEY_EVENT_RECORD) bool {
+    if (k.uChar == 0) return false;
+    return k.bKeyDown != 0 or k.wVirtualKeyCode == VK_MENU;
+}
+
+test "carriesChar keeps key-down characters and the Alt key-up character" {
+    const down: api.KEY_EVENT_RECORD = .{ .bKeyDown = 1, .wRepeatCount = 1, .wVirtualKeyCode = 0x41, .wVirtualScanCode = 0, .uChar = 'a', .dwControlKeyState = 0 };
+    try std.testing.expect(carriesChar(down));
+    var up = down;
+    up.bKeyDown = 0;
+    try std.testing.expect(!carriesChar(up));
+    var alt_up = up;
+    alt_up.wVirtualKeyCode = VK_MENU;
+    alt_up.uChar = 0x2318;
+    try std.testing.expect(carriesChar(alt_up));
+    alt_up.uChar = 0;
+    try std.testing.expect(!carriesChar(alt_up));
 }
 
 fn sendAll(s: api.SOCKET, bytes: []const u8) bool {
