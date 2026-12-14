@@ -12,7 +12,7 @@ const lib_posix = @import("sys.zig").posix;
 /// How long a role may wait for a safe place in the output before one is forced.
 pub const DEADLINE_MS: i64 = 250;
 
-/// How long output must stay quiet before a role is written again on Windows.
+/// How long output must stay quiet before a role is written again.
 pub const REPEAT_QUIET_MS: i64 = 100;
 
 const NONCE_MAX = 64;
@@ -70,9 +70,10 @@ pub const Relay = struct {
     pending: ?ipc.RoleChange = null,
     deadline_ms: i64 = 0,
     /// ConPTY sends one title per frame, so a role written just ahead of output that sets a title (an attach's
-    /// snapshot replays the session's) never reaches the terminal. On Windows the last role is written once more
+    /// snapshot replays the session's) never reaches the terminal. That holds for a client on any OS: an attach
+    /// over ssh or docker from a Windows terminal runs under its ConPTY too. So the last role is written once more
     /// after output has been quiet for REPEAT_QUIET_MS; 0 for `repeat_due_ms` means not scheduled yet.
-    repeats: bool = @import("builtin").os.tag == .windows,
+    repeats: bool = true,
     repeat: ?ipc.RoleChange = null,
     repeat_due_ms: i64 = 0,
     /// The output went quiet inside an escape sequence, so the repeat waits for more output instead of a timer.
