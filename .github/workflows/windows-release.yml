@@ -1,8 +1,9 @@
-name: windows-release
+name: release
 
-# Run by hand: builds zmx for Windows x64 and arm64 at `rev`, each natively on its own runner with its tests, and
-# publishes release v<upstream>.<build> with zmx-x64.exe, zmx-arm64.exe, zmx.sha256 and LICENSE, which agterm-win's
-# fetch-zmx.ps1 pins and verifies. <upstream> is the zmx version in build.zig.zon at `rev`; <build> counts this
+# Run by hand: builds zmx for Windows x64 and arm64 and for Linux x86_64 and aarch64 (static musl) at `rev`, each
+# natively on its own runner with its tests, and publishes release v<upstream>.<build> with zmx-x64.exe,
+# zmx-arm64.exe, zmx-linux-x86_64, zmx-linux-aarch64, zmx.sha256 and LICENSE. agterm-win's fetch-zmx.ps1 and
+# fetch-zmx-linux.sh pin and verify them. <upstream> is the zmx version in build.zig.zon at `rev`; <build> counts this
 # port's releases of it from 1, and `zmx version` reports the whole number.
 on:
   workflow_dispatch:
@@ -71,8 +72,42 @@ jobs:
           path: zmx-${{ matrix.arch }}.exe
           if-no-files-found: error
 
+  build-linux:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.rev || github.sha }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats
+      # static musl, as agterm-server ships it; baseline for the reason the Windows build gives
+      - run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.arch }}-linux-musl -Dcpu=baseline "-Dversion=${{ needs.version.outputs.version }}"
+      - run: zig build test
+      # the integration suite and agterm's patch checks run against the zmx that is published
+      - run: bats --jobs 1 test/*.bats
+      - run: test/agterm/check.py zig-out/bin/zmx
+      - run: |
+          zig-out/bin/zmx version | grep -F "${{ needs.version.outputs.version }}"
+          cp zig-out/bin/zmx zmx-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zmx-linux-${{ matrix.arch }}
+          path: zmx-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
   publish:
-    needs: [version, build]
+    needs: [version, build, build-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +123,8 @@ jobs:
           rev=$(git rev-parse HEAD)
           tag="v${{ needs.version.outputs.version }}"
           cp LICENSE dist/
-          (cd dist && sha256sum zmx-x64.exe zmx-arm64.exe > zmx.sha256)
-          gh release create "$tag" --target "$rev" dist/zmx-x64.exe dist/zmx-arm64.exe dist/zmx.sha256 dist/LICENSE \
-            --title "zmx $tag" --notes "zmx for Windows x64 and arm64 at $rev, ReleaseSafe, Zig 0.17.1."
+          files=(zmx-x64.exe zmx-arm64.exe zmx-linux-x86_64 zmx-linux-aarch64)
+          (cd dist && chmod +x zmx-linux-* && sha256sum "${files[@]}" > zmx.sha256)
+          gh release create "$tag" --target "$rev" "${files[@]/#/dist/}" dist/zmx.sha256 dist/LICENSE \
+            --title "zmx $tag" \
+            --notes "zmx for Windows x64 and arm64 and Linux x86_64 and aarch64 (static musl) at $rev, ReleaseSafe, Zig 0.17.1."
