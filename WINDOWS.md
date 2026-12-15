@@ -61,6 +61,7 @@ macOS and Linux builds do and nothing is applied over it.
 | 0011 init-keeps-frame-boundary | a client's first Init never splits a half-sent frame |
 | 0012 bounded-signal-cleanup | an attach stopped by a signal exits while nothing reads its terminal |
 | 0013 hold-until-attach | `ZMX_HOLD_UNTIL_ATTACH=<seconds>` holds a detached create's command until a terminal attaches |
+| 0014 role-repeat-when-quiet | a managed client writes its role again once output is quiet, so a ConPTY in front of it passes it on |
 
 ## The Windows port
 
@@ -82,8 +83,11 @@ Windows has no fork, pty or Unix signals, so the port replaces them:
 - `windows.yml` runs the unit tests and the [Pester](https://pester.dev/) integration suite in `test/windows` on
   windows-2022, windows-2025 and windows-11-arm, with PowerShell and with cmd as the session shell.
   `CONTRIBUTING.md` says how to run them locally.
-- `windows-release.yml`, run by hand, builds zmx for x64 and arm64 at a commit, tests each build, and publishes
-  release `v<upstream>.<build>` with `zmx-x64.exe`, `zmx-arm64.exe`, `zmx.sha256` and `LICENSE`. `<upstream>` is
+- `linux.yml` runs the unit tests, the bats suite in `test` and agterm's patch checks (`test/agterm/check.py`)
+  against the static musl build on x86_64 and aarch64.
+- `windows-release.yml`, run by hand, builds zmx for Windows x64 and arm64 and for Linux x86_64 and aarch64 (static
+  musl) at a commit, tests each build on its own architecture, and publishes release `v<upstream>.<build>` with
+  `zmx-x64.exe`, `zmx-arm64.exe`, `zmx-linux-x86_64`, `zmx-linux-aarch64`, `zmx.sha256` and `LICENSE`. `<upstream>` is
   the zmx version in `build.zig.zon`, and `<build>` counts this fork's releases of it from 1.
-- agterm-win's `fetch-zmx.ps1` downloads a release and checks it against the sha256 pinned there, not the release's
-  own `zmx.sha256`.
+- agterm-win's `fetch-zmx.ps1` (Windows) and `fetch-zmx-linux.sh` (agterm-server on Linux) download a release and
+  check it against the sha256 pinned there, not the release's own `zmx.sha256`.

@@ -1,0 +1,45 @@
+name: linux
+
+on:
+  push:
+    branches: [windows]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats
+
+      - name: Unit tests
+        run: zig build test --summary failures
+
+      # the musl target and -Dcpu=baseline as windows-release.yml builds the Linux release, so the suites run what ships
+      - name: Build
+        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.arch }}-linux-musl -Dcpu=baseline
+
+      - name: Integration tests
+        run: bats --jobs 1 test/*.bats
+
+      - name: agterm patch checks
+        run: test/agterm/check.py zig-out/bin/zmx
