@@ -1446,7 +1446,7 @@ pub const Daemon = struct {
                 "cursor before serialize: x={d} y={d} pending_wrap={}",
                 .{ cursor.x, cursor.y, cursor.pending_wrap },
             );
-            if (terminal.serializeTerminalState(gpa, term)) |term_output| {
+            if (terminal.serializeTerminalState(gpa, term, resize.cols)) |term_output| {
                 std.log.debug("serialize terminal state", .{});
                 // Rewrite OSC 133;A to include redraw=0 so the outer terminal
                 // does not clear prompt lines on resize (issue #111).
