@@ -158,6 +158,20 @@ function Connect-ZmxSession([string]$Name, [uint16]$Rows = 24, [uint16]$Cols = 8
     $s
 }
 
+# The first Output frame holding $Marker that reaches a Connect-ZmxSession client: the snapshot its attach replays.
+function Read-ZmxReplay([Net.Sockets.Socket]$Client, [string]$Marker, [int]$TimeoutSeconds = 10) {
+    $Client.ReceiveTimeout = $TimeoutSeconds * 1000
+    $stream = [IO.BinaryReader]::new([Net.Sockets.NetworkStream]::new($Client, $false))
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $header = $stream.ReadBytes(8)  # ipc.Header
+        if ($header.Length -lt 8) { throw 'the daemon closed the connection' }
+        $text = [Text.Encoding]::UTF8.GetString($stream.ReadBytes([BitConverter]::ToUInt32($header, 4)))
+        if ($header[0] -eq 1 -and $text.Contains($Marker)) { return $text }  # tag Output
+    }
+    throw "Timed out after ${TimeoutSeconds}s: '$Marker' in a replay"
+}
+
 # every test file dot-sources this, and a type is added once per PowerShell session
 if (-not ('ZmxConPty' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'ZmxConPty.cs') }
 

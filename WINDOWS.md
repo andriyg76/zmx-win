@@ -61,7 +61,9 @@ macOS and Linux builds do and nothing is applied over it.
 | 0011 init-keeps-frame-boundary | a client's first Init never splits a half-sent frame |
 | 0012 bounded-signal-cleanup | an attach stopped by a signal exits while nothing reads its terminal |
 | 0013 hold-until-attach | `ZMX_HOLD_UNTIL_ATTACH=<seconds>` holds a detached create's command until a terminal attaches |
-| 0014 role-repeat-when-quiet | a managed client writes its role again once output is quiet, so a ConPTY in front of it passes it on |
+| 0014 keep-soft-wraps | an attach replays a soft-wrapped line whole, so the client can reflow it and finds a long URL in it |
+| 0015 soft-wrap-edges | limits 0014 to clients of the session's width and to lines they wrap at the same place |
+| port: role-repeat-when-quiet | a managed client writes its role again once output is quiet, so a ConPTY in front of it passes it on |
 
 ## The Windows port
 
