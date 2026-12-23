@@ -129,3 +129,47 @@ with tempfile.TemporaryDirectory(prefix="zmx-signal-", dir="/tmp") as socket_dir
             os.close(slave)
 PY
 }
+
+# replay <session> <cols>...: attaches one client per width, each while the earlier ones stay attached, so the first
+# leads and the rest follow, and prints the snapshot each got as a Python bytes literal on a line of its own.
+replay() {
+  python3 - "$ZMX_DIR" "$@" 3>&- <<'PY'
+import os, socket, struct, sys
+
+def exactly(s, n):
+    data = b""
+    while len(data) < n:
+        chunk = s.recv(n - len(data))
+        if not chunk:
+            sys.exit("the daemon closed the connection")
+        data += chunk
+    return data
+
+clients = []
+for cols in map(int, sys.argv[3:]):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    s.connect(os.path.join(sys.argv[1], sys.argv[2]))
+    s.sendall(struct.pack("<BBHI", 7, 1, 0, 8) + struct.pack("<HHHH", 24, cols, 0, 0))  # ipc.Header, tag Init; ipc.Resize
+    clients.append(s)
+    tag = None
+    while tag != 1:  # Output
+        tag, _, _, size = struct.unpack("<BBHI", exactly(s, 8))
+        data = exactly(s, size)
+    print(data)
+PY
+}
+
+@test "attach replays a soft-wrapped line whole, and row by row to a follower of another width" {
+  local url="https://example.com/$(printf 'abcdefghij%.0s' {1..10})/end-of-url"
+  "$ZMX" attach --detached test-wrap /bin/sh -c "printf '%s\n' '$url'; exec sleep 60"
+  wait_for_output test-wrap "end-of-url"
+
+  run replay test-wrap 80 80 60
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [[ "${lines[0]}" == *"$url"* ]]
+  [[ "${lines[1]}" == *"$url"* ]]
+  [[ "${lines[2]}" == *"${url:0:80}\r\n${url:80}"* ]]
+}

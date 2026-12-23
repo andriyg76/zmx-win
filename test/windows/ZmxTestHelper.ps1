@@ -112,7 +112,22 @@ function Wait-Until {
         if (& $Condition) { return }
         Start-Sleep -Milliseconds 100
     }
+    Save-ZmxStallState
     throw "Timed out after ${TimeoutSeconds}s: $Message"
+}
+
+# What the sessions, consoles and ssh clients were doing when a wait timed out; the test's cleanup ends them.
+function Save-ZmxStallState {
+    if (-not (Get-ZmxArtifactDir)) { return }
+    $names = $script:DaemonName, 'cmd.exe', 'powershell.exe', 'conhost.exe', 'OpenConsole.exe', 'ssh.exe', 'sshd.exe', 'sshd-session.exe', 'sshd-auth.exe', 'ssh-shellhost.exe', 'bash.exe'
+    $state = foreach ($p in Get-CimInstance Win32_Process | Where-Object { $_.Name -in $names } | Sort-Object CreationDate) {
+        "$($p.CreationDate.ToString('HH:mm:ss.fff')) pid=$($p.ProcessId) parent=$($p.ParentProcessId) $($p.Name) $($p.CommandLine)"
+        foreach ($t in (Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue).Threads) {
+            "    thread $($t.Id) $($t.ThreadState) $(if ($t.ThreadState -eq 'Wait') { $t.WaitReason }) cpu=$($t.TotalProcessorTime.TotalMilliseconds)ms"
+        }
+    }
+    Save-ZmxArtifact 'stall-processes.txt' ("now $(Get-Date -Format HH:mm:ss.fff)`n" + ($state -join "`n"))
+    Save-ZmxArtifact 'stall-tcp.txt' (Get-NetTCPConnection -LocalPort 22 -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String -Width 200)
 }
 
 function Get-ZmxSessionNames { @((zmx list --short).Output -split "`n" | Where-Object { $_ }) }
@@ -156,6 +171,20 @@ function Connect-ZmxSession([string]$Name, [uint16]$Rows = 24, [uint16]$Cols = 8
     $header = [byte[]](7, 1, 0, 0) + [BitConverter]::GetBytes([uint32]$payload.Length)                # ipc.Header, tag Init
     $s.Send([byte[]]($header + $payload)) | Out-Null
     $s
+}
+
+# The first Output frame holding $Marker that reaches a Connect-ZmxSession client: the snapshot its attach replays.
+function Read-ZmxReplay([Net.Sockets.Socket]$Client, [string]$Marker, [int]$TimeoutSeconds = 10) {
+    $Client.ReceiveTimeout = $TimeoutSeconds * 1000
+    $stream = [IO.BinaryReader]::new([Net.Sockets.NetworkStream]::new($Client, $false))
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $header = $stream.ReadBytes(8)  # ipc.Header
+        if ($header.Length -lt 8) { throw 'the daemon closed the connection' }
+        $text = [Text.Encoding]::UTF8.GetString($stream.ReadBytes([BitConverter]::ToUInt32($header, 4)))
+        if ($header[0] -eq 1 -and $text.Contains($Marker)) { return $text }  # tag Output
+    }
+    throw "Timed out after ${TimeoutSeconds}s: '$Marker' in a replay"
 }
 
 # every test file dot-sources this, and a type is added once per PowerShell session

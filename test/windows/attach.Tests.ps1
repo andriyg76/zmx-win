@@ -83,3 +83,40 @@ Describe 'role report through ConPTY' {
         Wait-Until { $second.Output -match "zmx-role;${nonce}:(leader|follower):\d+" } 'the role report on the second client' 10
     }
 }
+
+Describe 'soft-wrapped lines on attach (0014, 0015)' {
+    BeforeEach {
+        New-ZmxSandbox
+        $script:Clients = @()
+        $script:Url = 'https://example.com/' + ('abcdefghij' * 10) + '/end-of-url'
+        Invoke-ZmxProcess -Arguments @('attach', '--detached', 't-wrap', 'cmd.exe', '/k', 'echo', $script:Url) | Out-Null
+        Wait-ZmxOutput t-wrap 'end-of-url' 20
+    }
+    AfterEach {
+        foreach ($c in $script:Clients) { $c.Dispose() }
+        Remove-ZmxSandbox
+    }
+
+    It 'replays the line whole, and row by row to a follower of another width' {
+        $replays = foreach ($cols in 80, 80, 60) {
+            $client = Connect-ZmxSession t-wrap -Cols $cols
+            $script:Clients += $client
+            Read-ZmxReplay $client 'https://example.com/'
+        }
+        for ($i = 0; $i -lt 3; $i++) { Save-ZmxArtifact "replay-$i.txt" $replays[$i] }
+        $replays[0].Contains($script:Url) | Should -BeTrue
+        $replays[1].Contains($script:Url) | Should -BeTrue
+        $replays[2].Contains($script:Url.Substring(0, 80) + "`r`n" + $script:Url.Substring(80)) | Should -BeTrue
+    }
+
+    It 'reaches the terminal behind zmx attach whole' {
+        $client = Start-ZmxAttach t-wrap
+        $script:Clients += $client
+        try {
+            Wait-Until { $client.Output.Contains('end-of-url') } 'the replayed line' 20
+        } finally {
+            Save-ZmxArtifact 'client.txt' $client.Output
+        }
+        $client.Output.Contains($script:Url) | Should -BeTrue
+    }
+}
