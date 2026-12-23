@@ -155,6 +155,7 @@ public sealed class ZmxConPty : IDisposable
         try { if (!Process.HasExited) Process.Kill(); } catch (InvalidOperationException) { }
         if (console != IntPtr.Zero) { ClosePseudoConsole(console); console = IntPtr.Zero; }
         input.Dispose();
-        output.Dispose();
+        // closing the console ends the reader's last read; a stream disposed under it throws there and ends pwsh
+        if (reader.Join(5000)) output.Dispose();
     }
 }

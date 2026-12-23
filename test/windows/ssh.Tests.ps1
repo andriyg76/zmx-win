@@ -49,11 +49,32 @@ BeforeAll {
 
     # ssh -tt with $Command in a process of its own under a pseudo console, as a terminal pane runs agterm's attach
     function Start-SshAttach([string]$Command, [int16]$Rows = 24, [int16]$Cols = 80) {
+        $client = New-SshClient $Command $Rows $Cols
+        # Before it requests a pty, Windows' ssh.exe sometimes blocks in enter_raw_mode's ReadConsoleInput until a key
+        # arrives, its console still blank. Shift down and up, as win32-input-mode sends them, type nothing.
+        for ($i = 0; $i -lt 10; $i++) {
+            for ($t = 0; $t -lt 20; $t++) {
+                if ($client.Output.Contains("`e]0;") -or $client.Process.HasExited) { return $client }
+                Start-Sleep -Milliseconds 50
+            }
+            Write-Warning 'ssh.exe waits for a key before it requests a pty; pressing Shift'
+            $client.Write("`e[16;42;0;1;16;1_`e[16;42;0;0;0;1_")
+        }
+        $client
+    }
+
+    function New-SshClient([string]$Command, [int16]$Rows, [int16]$Cols) {
         $environment = @{}
         foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
             if ($e.Key -notlike 'ZMX_*') { $environment[$e.Key] = $e.Value }
         }
-        $line = (@($script:SshExe) + $script:SshOptions + @('-tt', $env:ZMX_TEST_SSH, $Command) | ForEach-Object { ConvertTo-WinArg $_ }) -join ' '
+        # the client's own log, when artifacts are kept: how far it got if its terminal shows nothing
+        $options = $script:SshOptions
+        $artifacts = Get-ZmxArtifactDir
+        if ($artifacts) {
+            $options = @($options -ne 'LogLevel=ERROR' | Select-Object -SkipLast 1) + @('-vvv', '-E', (Join-Path $artifacts "ssh-$([guid]::NewGuid().ToString('N').Substring(0, 8)).log"))
+        }
+        $line = (@($script:SshExe) + $options + @('-tt', $env:ZMX_TEST_SSH, $Command) | ForEach-Object { ConvertTo-WinArg $_ }) -join ' '
         [ZmxConPty]::new($line, $environment, $script:RepoDir, $Rows, $Cols)
     }
 
